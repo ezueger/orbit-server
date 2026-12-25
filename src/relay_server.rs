@@ -432,8 +432,12 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
                     return;
                 }
                 if !rf.uuid.is_empty() {
-                    let mut peer = PEERS.lock().await.remove(&rf.uuid);
+                    // Looking for the other side and waiting for it are one step. Otherwise two
+                    // sides that arrive together both wait.
+                    let mut peers = PEERS.lock().await;
+                    let mut peer = peers.remove(&rf.uuid);
                     if let Some(peer) = peer.as_mut() {
+                        drop(peers);
                         log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
                         let id = format!("{}:{}", addr.ip(), addr.port());
                         USAGE.write().await.insert(id.clone(), Default::default());
@@ -451,7 +455,8 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
                         USAGE.write().await.remove(&id);
                     } else {
                         log::info!("New relay request {} from {}", rf.uuid, addr);
-                        PEERS.lock().await.insert(rf.uuid.clone(), Box::new(stream));
+                        peers.insert(rf.uuid.clone(), Box::new(stream));
+                        drop(peers);
                         sleep(30.).await;
                         PEERS.lock().await.remove(&rf.uuid);
                     }
@@ -644,4 +649,43 @@ impl StreamTrait for tokio_tungstenite::WebSocketStream<TcpStream> {
     }
 
     fn set_raw(&mut self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn connect(listener: &TcpListener, uuid: &str) -> (FramedStream, FramedStream) {
+        let addr = listener.local_addr().unwrap();
+        let (client, server) = tokio::join!(TcpStream::connect(addr), listener.accept());
+        let mut client = FramedStream::from(client.unwrap(), addr);
+        let mut msg_out = RendezvousMessage::new();
+        msg_out.set_request_relay(RequestRelay {
+            uuid: uuid.to_owned(),
+            ..Default::default()
+        });
+        client.send(&msg_out).await.unwrap();
+        (client, FramedStream::from(server.unwrap().0, addr))
+    }
+
+    #[tokio::test]
+    async fn two_sides_that_arrive_together_get_paired() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (mut a, relay_a) = connect(&listener, "together").await;
+        let (mut b, relay_b) = connect(&listener, "together").await;
+        // Both sides queue for the lock before either of them gets it.
+        let peers = PEERS.lock().await;
+        for stream in [relay_a, relay_b] {
+            tokio::spawn(make_pair_(stream, addr, "", <Limiter>::new(f64::INFINITY)));
+        }
+        sleep(0.2).await;
+        drop(peers);
+        sleep(0.2).await;
+        a.set_raw();
+        b.set_raw();
+        a.send_bytes(Bytes::from_static(b"hello")).await.unwrap();
+        let received = timeout(3_000, b.next()).await.expect("not paired");
+        assert_eq!(&received.unwrap().unwrap()[..], b"hello");
+    }
 }
