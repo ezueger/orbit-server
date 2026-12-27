@@ -49,6 +49,7 @@ in the inherited process environment.
 | `DB_URL` 🅴 | *(none)* | `./db_v2.sqlite3` | Path/URL of the SQLite database file. See [Database](#database). |
 | `MAX_DATABASE_CONNECTIONS` 🅴 | *(none)* | `1` | Size of the SQLite connection pool. |
 | `MAX_PUNCH_REQUESTS` 🅴 | *(none)* | `100000` | Number of punch-request records kept in memory for the `punch-requests` [console](#runtime-console) command; the oldest is dropped when full. `0` disables recording. |
+| `SHARED_IPS` 🅴 | *(none)* | *(empty)* | Comma-separated addresses that stand for many devices, such as a proxy that passes native connections on under its own address. `hbbs` accepts 100 times as many registrations from them as from any other address (about 3000 per minute and 30000 different devices instead of 30 and 300). |
 | `MAX_MESSAGE_KB` 🅴 | *(none)* | `64` | Largest message, in KiB, that `hbbs` accepts on its TCP and WebSocket listeners; a connection that sends a bigger one is dropped. Capped at `65536`. The default fits an online-status query for about 5000 standard 9–10 digit IDs, fewer with long custom IDs; a client whose query is too big shows no online status. |
 
 🅴 = set through the inherited process environment.
@@ -259,5 +260,5 @@ ExecStart=/usr/bin/hbbs
 | 21118 | TCP | hbbs | WebSocket rendezvous (`PORT+2`) |
 | 21119 | TCP | hbbr | WebSocket relay (`hbbr PORT+2`) |
 
-Ports 21118/21119 are only needed for the web client; you can omit them
-otherwise.
+Ports 21118/21119 are needed for the web client and for clients on WebSocket,
+including devices that register over it; you can omit them otherwise.

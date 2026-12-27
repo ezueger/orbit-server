@@ -4,7 +4,7 @@ use hbb_common::{
     bytes::Bytes,
     log,
     rendezvous_proto::*,
-    tokio::sync::{Mutex, RwLock},
+    tokio::sync::{mpsc, Mutex, RwLock},
     ResultType,
 };
 use serde_derive::{Deserialize, Serialize};
@@ -32,8 +32,16 @@ pub(crate) struct PeerInfo {
     pub(crate) ip: String,
 }
 
+/// The connection of a device that registered over TCP or WebSocket instead of UDP. The peer
+/// holds the only sender: once another registration takes its place, the connection ends.
+pub(crate) struct Link {
+    pub(crate) number: u64,
+    pub(crate) sender: mpsc::Sender<RendezvousMessage>,
+}
+
 pub(crate) struct Peer {
     pub(crate) socket_addr: SocketAddr,
+    pub(crate) link: Option<Link>,
     pub(crate) last_reg_time: Instant,
     pub(crate) guid: Vec<u8>,
     pub(crate) uuid: Bytes,
@@ -48,6 +56,7 @@ impl Default for Peer {
     fn default() -> Self {
         Self {
             socket_addr: "0.0.0.0:0".parse().unwrap(),
+            link: None,
             last_reg_time: get_expired_time(),
             guid: Vec::new(),
             uuid: Bytes::new(),
