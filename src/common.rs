@@ -389,6 +389,43 @@ pub fn gen_sk(wait: u64) -> ResultType<(String, Option<sign::SecretKey>)> {
     Ok((pk, Some(sk)))
 }
 
+/// Raises the soft limit of open files as far as the system allows.
+///
+/// A device on TCP or WebSocket and each side of a relayed session hold a connection open. The
+/// usual soft limit of 1024 is reached long before the memory is, and from then on the server
+/// refuses everybody.
+#[cfg(unix)]
+pub fn raise_open_files_limit() {
+    use hbb_common::libc;
+
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: both calls only use the struct for the time of the call.
+    let raised = unsafe {
+        libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 && {
+            let wanted = libc::rlimit {
+                rlim_cur: limit.rlim_max,
+                ..limit
+            };
+            libc::setrlimit(libc::RLIMIT_NOFILE, &wanted) == 0
+        }
+    };
+    if raised {
+        log::info!("Open files: up to {}", limit.rlim_max);
+    } else {
+        log::warn!(
+            "Open files: only up to {}, {}",
+            limit.rlim_cur,
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
+#[cfg(not(unix))]
+pub fn raise_open_files_limit() {}
+
 #[cfg(unix)]
 pub async fn listen_signal() -> Result<()> {
     use hbb_common::tokio;
@@ -599,6 +636,26 @@ mod tests {
             output.status,
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn open_files_are_allowed_up_to_the_hard_limit() {
+        use hbb_common::libc;
+
+        unsafe {
+            let mut before = std::mem::zeroed();
+            assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut before), 0);
+            let lower = libc::rlimit {
+                rlim_cur: before.rlim_max - 1,
+                ..before
+            };
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &lower), 0);
+            super::raise_open_files_limit();
+            let mut after = std::mem::zeroed::<libc::rlimit>();
+            assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut after), 0);
+            assert_eq!(after.rlim_cur, before.rlim_max);
+        }
     }
 
     #[cfg(target_os = "linux")]

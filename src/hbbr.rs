@@ -45,6 +45,7 @@ fn main() -> ResultType<()> {
         .value_of("key")
         .map(str::to_owned)
         .unwrap_or_else(|| common::get_arg("KEY"));
+    common::raise_open_files_limit();
     start_with_bind(
         bind_addr,
         matches.value_of("port").unwrap_or(&port.to_string()),
